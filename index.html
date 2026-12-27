@@ -1,0 +1,471 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Brigadistas de Apoyo Local capacitados | SERFOR</title>
+  <meta name="description" content="Estadísticas de brigadistas de apoyo local capacitados contra incendios forestales en el Perú.">
+
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css">
+  <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4.1.13"></script>
+  <script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.9/dist/chart.umd.js"></script>
+
+  <style type="text/tailwindcss">
+    @theme {
+      --color-bosque: #1B5E20;
+      --color-bosque-claro: #E8F3E9;
+      --color-naranja: #EF6C00;
+    }
+    @layer components {
+      .tarjeta { @apply bg-white rounded-xl border border-slate-200 shadow-sm; }
+      .etiqueta { @apply block text-xs font-semibold text-slate-600 mb-1; }
+      .control { @apply w-full min-w-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-800 focus:outline-2 focus:outline-bosque disabled:bg-slate-100 disabled:text-slate-400; }
+      .titulo { @apply text-sm font-bold text-slate-800; }
+      .nota { @apply text-xs text-slate-500; }
+      .boton { @apply rounded-lg px-4 py-2 text-sm font-semibold cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-naranja disabled:opacity-50 disabled:cursor-not-allowed; }
+    }
+  </style>
+
+  <style>
+    /* Tamaños en CSS normal: Leaflet y Chart.js los necesitan desde el inicio */
+    body { margin: 0; background: #F1F5F4; font-family: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+    #mapa { height: 560px; background: #DDE7EA; isolation: isolate; }
+    #mapa .leaflet-tile-pane { filter: grayscale(.85) brightness(1.05); }
+    .lienzo { position: relative; height: 245px; }
+    #carga { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center;
+             background: #F1F5F4; color: #1B5E20; font-weight: 600; text-align: center; padding: 24px; }
+    [hidden] { display: none !important; }
+    @media (max-width: 640px) { #mapa { height: 420px; } }
+  </style>
+</head>
+<body class="text-slate-800">
+
+  <div id="carga" role="status">Cargando registros…</div>
+
+  <!-- ENCABEZADO -->
+  <header class="bg-bosque text-white border-b-4 border-naranja">
+    <div class="max-w-screen-2xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <p class="text-xs text-green-100">Servicio Nacional Forestal y de Fauna Silvestre (SERFOR)</p>
+        <h1 class="text-xl sm:text-2xl font-bold">Brigadistas de Apoyo Local capacitados</h1>
+        <p class="text-sm text-green-100">Prevención y respuesta ante incendios forestales</p>
+      </div>
+      <div class="flex items-center gap-3">
+        <span id="actualizado" class="text-xs text-green-100"></span>
+      </div>
+    </div>
+  </header>
+
+  <main class="max-w-screen-2xl mx-auto px-4 py-4 space-y-4">
+
+    <!-- FILTROS -->
+    <section class="tarjeta p-4" aria-label="Filtros">
+      <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 items-end">
+        <div><label class="etiqueta" for="fDep">Departamento</label><select id="fDep" class="control"></select></div>
+        <div><label class="etiqueta" for="fProv">Provincia</label><select id="fProv" class="control"></select></div>
+        <div><label class="etiqueta" for="fDist">Distrito</label><select id="fDist" class="control"></select></div>
+        <div><label class="etiqueta" for="fAnio">Año</label><select id="fAnio" class="control"></select></div>
+        <div><label class="etiqueta" for="fSexo">Sexo</label><select id="fSexo" class="control"></select></div>
+        <button id="btnLimpiar" type="button" class="boton bg-naranja text-white hover:bg-orange-800">Limpiar filtros</button>
+      </div>
+    </section>
+
+    <!-- INDICADORES -->
+    <section class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4" aria-label="Indicadores">
+      <div class="tarjeta p-4 border-t-4 border-t-bosque">
+        <p class="titulo">Brigadistas capacitados</p>
+        <p id="kTotal" class="text-4xl font-bold text-bosque mt-1">0</p>
+        <p id="kUnicos" class="nota mt-1"></p>
+      </div>
+      <div class="tarjeta p-4 border-t-4 border-t-bosque lg:col-span-2">
+        <p class="titulo">Varones y mujeres</p>
+        <div class="flex flex-wrap gap-x-8 gap-y-1 mt-1">
+          <p><span id="kVar" class="text-3xl font-bold text-bosque">0</span>
+             <span class="text-sm text-slate-600">varones <b id="kVarP"></b></span></p>
+          <p><span id="kMuj" class="text-3xl font-bold text-naranja">0</span>
+             <span class="text-sm text-slate-600">mujeres <b id="kMujP"></b></span></p>
+        </div>
+        <div class="flex h-2 rounded-full overflow-hidden bg-slate-200 mt-2" aria-hidden="true">
+          <div id="bVar" class="bg-bosque"></div><div id="bMuj" class="bg-naranja"></div>
+        </div>
+        <p id="kSexoNota" class="nota mt-1"></p>
+      </div>
+      <div class="tarjeta p-4 border-t-4 border-t-bosque">
+        <p class="titulo">Edad promedio</p>
+        <p id="kEdad" class="text-4xl font-bold text-bosque mt-1">–</p>
+        <p id="kEdadNota" class="nota mt-1"></p>
+      </div>
+      <div class="tarjeta p-4 border-t-4 border-t-bosque">
+        <p class="titulo">Distritos atendidos</p>
+        <p id="kDist" class="text-4xl font-bold text-bosque mt-1">0</p>
+        <p id="kLugares" class="nota mt-1"></p>
+      </div>
+    </section>
+
+    <!-- MAPA Y GRÁFICOS -->
+    <section class="grid grid-cols-1 xl:grid-cols-12 gap-4">
+      <div class="tarjeta p-4 xl:col-span-5">
+        <h2 class="titulo">Capacitados por departamento</h2>
+        <p class="nota mb-3">Haga clic en un círculo para filtrar todo el tablero; otro clic quita el filtro.</p>
+        <div id="mapa" class="rounded-lg"></div>
+      </div>
+      <div class="xl:col-span-7 grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div class="tarjeta p-4 min-w-0">
+          <h2 class="titulo">Distribución por sexo</h2>
+          <p class="nota mb-2">Clic en un segmento para filtrar</p>
+          <div class="lienzo"><canvas id="gSexo" role="img" aria-label="Gráfico de distribución por sexo"></canvas></div>
+        </div>
+        <div class="tarjeta p-4 min-w-0">
+          <h2 class="titulo">Rangos de edad</h2>
+          <p class="nota mb-2">Número de brigadistas</p>
+          <div class="lienzo"><canvas id="gEdad" role="img" aria-label="Gráfico de rangos de edad"></canvas></div>
+        </div>
+        <div class="tarjeta p-4 min-w-0">
+          <h2 class="titulo">10 instituciones con más participantes</h2>
+          <p id="instNota" class="nota mb-2"></p>
+          <div class="lienzo"><canvas id="gInst" role="img" aria-label="Gráfico de las diez instituciones con más participantes"></canvas></div>
+        </div>
+        <div class="tarjeta p-4 min-w-0">
+          <h2 class="titulo">Capacitados por año</h2>
+          <p class="nota mb-2">Clic en una barra para filtrar</p>
+          <div class="lienzo"><canvas id="gAnio" role="img" aria-label="Gráfico de capacitados por año"></canvas></div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="text-xs text-slate-500 text-center py-2">
+      Información estadística sin nombres, documentos de identidad, teléfonos ni correos de los participantes.
+    </footer>
+  </main>
+
+  <script>
+    'use strict';
+
+    // ======================= CONFIGURACIÓN =======================
+    var VERDE = '#1B5E20', NARANJA = '#EF6C00', GRIS = '#94A3B8', PIZARRA = '#475569';
+    var SIN_REGISTRO = 'Sin registro', SIN_FECHA = 'Sin fecha';
+
+    // Centros geográficos aproximados de los 25 departamentos [latitud, longitud]
+    var CENTROS = {
+      'Amazonas': [-5.10, -78.10],     'Áncash': [-9.40, -77.65],       'Apurímac': [-14.00, -73.00],
+      'Arequipa': [-15.85, -72.50],    'Ayacucho': [-14.10, -74.10],    'Cajamarca': [-6.40, -78.75],
+      'Callao': [-12.03, -77.13],      'Cusco': [-13.20, -72.20],       'Huancavelica': [-13.00, -75.00],
+      'Huánuco': [-9.50, -76.00],      'Ica': [-14.25, -75.60],         'Junín': [-11.55, -74.90],
+      'La Libertad': [-7.95, -78.40],  'Lambayeque': [-6.35, -79.85],   'Lima': [-11.90, -76.60],
+      'Loreto': [-4.20, -74.40],       'Madre de Dios': [-12.00, -70.50], 'Moquegua': [-16.85, -70.85],
+      'Pasco': [-10.40, -75.30],       'Piura': [-5.10, -80.30],        'Puno': [-14.95, -70.00],
+      'San Martín': [-7.05, -76.75],   'Tacna': [-17.60, -70.30],       'Tumbes': [-3.85, -80.55],
+      'Ucayali': [-9.60, -73.30]
+    };
+
+    // ======================= ESTADO =======================
+    var datos = [], filtrados = [], personasUnicas = 0;
+    var filtro = { dep: '', prov: '', dist: '', anio: '', sexo: '' };
+    var mapa, capaCirculos, graficos = {};
+
+    // ======================= UTILIDADES =======================
+    function $(id) { return document.getElementById(id); }
+    function num(n) { return n.toLocaleString('es-PE'); }
+    function pct(parte, total) { return total ? '(' + (parte * 100 / total).toFixed(1) + ' %)' : ''; }
+    function sinTildes(t) { return String(t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, ''); }
+    function escapar(t) {
+      return String(t).replace(/[&<>"']/g, function (c) {
+        return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+      });
+    }
+    function anioDe(r) { return r.anio ? String(r.anio) : SIN_FECHA; }
+    function contar(lista, fn) {
+      var m = {};
+      lista.forEach(function (r) { var k = fn(r); if (k) m[k] = (m[k] || 0) + 1; });
+      return m;
+    }
+    function unicos(lista, fn) { return Object.keys(contar(lista, fn)); }
+
+    /** Aplica los filtros; "omitir" deja fuera uno (el mapa ignora el departamento). */
+    function aplicar(omitir) {
+      return datos.filter(function (r) {
+        return (omitir === 'dep' || (
+                 (!filtro.dep || r.dep === filtro.dep) &&
+                 (!filtro.prov || r.prov === filtro.prov) &&
+                 (!filtro.dist || r.dist === filtro.dist))) &&
+               (!filtro.anio || anioDe(r) === filtro.anio) &&
+               (!filtro.sexo || r.sexo === filtro.sexo);
+      });
+    }
+
+    // ======================= CARGA =======================
+    function cargar() {
+      fetch('resumen.json', { cache: 'no-cache' })
+        .then(function (r) {
+          if (!r.ok) throw new Error('no se encontró resumen.json (código ' + r.status + ')');
+          return r.json();
+        })
+        .then(recibir)
+        .catch(function (e) {
+          $('carga').hidden = false;
+          $('carga').textContent = 'No se pudieron cargar los datos: ' + e.message;
+        });
+    }
+
+    /** Comprueba que resumen.json tenga los nombres que genera exportarResumenJSON(). */
+    function validar(r) {
+      var faltan = ['actualizado', 'personas_unicas_dni', 'registros'].filter(function (k) { return !r || r[k] === undefined; });
+      if (!faltan.length && !Array.isArray(r.registros)) faltan.push('registros (debe ser una lista)');
+      if (!faltan.length && r.registros.length) {
+        ['departamento', 'provincia', 'distrito', 'lugar', 'anio', 'sexo', 'edad', 'institucion'].forEach(function (k) {
+          if (!r.registros.every(function (d) { return d && d[k] !== undefined; })) faltan.push('registros > ' + k);
+        });
+      }
+      if (faltan.length) {
+        throw new Error('resumen.json no tiene la estructura esperada. Falta: ' + faltan.join(', ') +
+          '. Genérelo con SERFOR Admin > Exportar resumen público (JSON).');
+      }
+    }
+
+    function recibir(r) {
+      validar(r);
+      datos = r.registros.map(function (d) {
+        return {
+          dep: d.departamento, prov: d.provincia, dist: d.distrito, lugar: d.lugar,
+          anio: d.anio, sexo: d.sexo, edad: d.edad, inst: d.institucion
+        };
+      });
+      personasUnicas = r.personas_unicas_dni;
+      $('actualizado').textContent = 'Datos al ' + r.actualizado;
+      crearMapa();
+      crearGraficos();
+      $('carga').hidden = true;
+      actualizar();
+    }
+
+    // ======================= FILTROS =======================
+    function llenar(id, valores, actual, textoTodos, activo) {
+      $(id).innerHTML = '<option value="">' + textoTodos + '</option>' + valores.map(function (v) {
+        return '<option value="' + escapar(v) + '"' + (v === actual ? ' selected' : '') + '>' + escapar(v) + '</option>';
+      }).join('');
+      $(id).disabled = !activo;
+    }
+
+    function pintarFiltros() {
+      function abc(a, b) { return a.localeCompare(b, 'es'); }
+      var delDep = datos.filter(function (r) { return r.dep === filtro.dep; });
+      var deLaProv = delDep.filter(function (r) { return r.prov === filtro.prov; });
+      llenar('fDep', unicos(datos, function (r) { return r.dep; }).sort(abc), filtro.dep, 'Todos', true);
+      llenar('fProv', unicos(delDep, function (r) { return r.prov; }).sort(abc), filtro.prov,
+        filtro.dep ? 'Todas' : 'Elija departamento', !!filtro.dep);
+      llenar('fDist', unicos(deLaProv, function (r) { return r.dist; }).sort(abc), filtro.dist,
+        filtro.prov ? 'Todos' : 'Elija provincia', !!filtro.prov);
+      llenar('fAnio', unicos(datos, anioDe).sort().reverse(), filtro.anio, 'Todos', true);
+      llenar('fSexo', ['Varón', 'Mujer', SIN_REGISTRO], filtro.sexo, 'Todos', true);
+    }
+
+    function cambiar(campo, valor) {
+      filtro[campo] = valor;
+      if (campo === 'dep') { filtro.prov = ''; filtro.dist = ''; }
+      if (campo === 'prov') { filtro.dist = ''; }
+      actualizar();
+    }
+    function alternar(campo, valor) { cambiar(campo, filtro[campo] === valor ? '' : valor); }
+
+    function actualizar() {
+      filtrados = aplicar();
+      pintarFiltros();
+      pintarKpis();
+      pintarMapa();
+      pintarGraficos();
+    }
+
+    // ======================= INDICADORES =======================
+    function pintarKpis() {
+      var total = filtrados.length;
+      var sexo = contar(filtrados, function (r) { return r.sexo; });
+      var v = sexo['Varón'] || 0, m = sexo['Mujer'] || 0, s = sexo[SIN_REGISTRO] || 0;
+      var edades = filtrados.filter(function (r) { return r.edad !== null; }).map(function (r) { return r.edad; });
+
+      $('kTotal').textContent = num(total);
+      // El conteo de personas solo existe para el total: los documentos no se publican
+      var hayFiltro = Object.keys(filtro).some(function (k) { return filtro[k]; });
+      $('kUnicos').textContent = hayFiltro
+        ? 'registros de capacitación según los filtros'
+        : num(personasUnicas) + ' personas distintas';
+
+      $('kVar').textContent = num(v); $('kVarP').textContent = pct(v, v + m);
+      $('kMuj').textContent = num(m); $('kMujP').textContent = pct(m, v + m);
+      $('bVar').style.width = (v + m ? v * 100 / (v + m) : 0) + '%';
+      $('bMuj').style.width = (v + m ? m * 100 / (v + m) : 0) + '%';
+      $('kSexoNota').textContent = s
+        ? 'Porcentajes sobre ' + num(v + m) + ' con dato. Sin registro: ' + num(s)
+        : 'Todos los registros tienen el dato de sexo';
+
+      $('kEdad').textContent = edades.length
+        ? (edades.reduce(function (a, b) { return a + b; }, 0) / edades.length).toFixed(1) : '–';
+      $('kEdadNota').textContent = edades.length
+        ? 'años, sobre ' + num(edades.length) + ' de ' + num(total) + ' registros' : 'Sin edades registradas';
+
+      function ubic(r) { return r.dist === SIN_REGISTRO ? '' : [r.dep, r.prov, r.dist].join('|'); }
+      $('kDist').textContent = num(unicos(filtrados, ubic).length);
+      $('kLugares').textContent = num(unicos(filtrados, function (r) {
+        return r.lugar ? [r.dep, r.prov, r.dist, r.lugar].join('|') : '';
+      }).length) + ' lugares de capacitación';
+    }
+
+    // ======================= MAPA =======================
+    function crearMapa() {
+      var peru = [[-18.4, -81.4], [0.1, -68.6]];
+      mapa = L.map('mapa', { zoomSnap: 0.25, minZoom: 4, maxZoom: 10, scrollWheelZoom: false }).fitBounds(peru);
+      var principal = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; colaboradores de OpenStreetMap',
+        referrerPolicy: 'strict-origin-when-cross-origin'
+      }).addTo(mapa);
+      // Si OpenStreetMap no entrega ninguna imagen, se usa un mapa base alternativo
+      var cargadas = 0, fallidas = 0;
+      principal.on('tileload', function () { cargadas++; });
+      principal.on('tileerror', function () {
+        if (cargadas || ++fallidas !== 4) return;
+        mapa.removeLayer(principal);
+        L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+          attribution: 'Tiles &copy; Esri'
+        }).addTo(mapa);
+      });
+      capaCirculos = L.layerGroup().addTo(mapa);
+      new ResizeObserver(function () { mapa.invalidateSize(); }).observe($('mapa'));
+    }
+
+    function pintarMapa() {
+      capaCirculos.clearLayers();
+      var conteo = contar(aplicar('dep'), function (r) { return r.dep; });
+      var deps = Object.keys(conteo).filter(function (d) { return CENTROS[d]; });
+      var max = Math.max.apply(null, deps.map(function (d) { return conteo[d]; }).concat(1));
+      // De mayor a menor, para que los círculos pequeños queden encima
+      deps.sort(function (a, b) { return conteo[b] - conteo[a]; }).forEach(function (d) {
+        var activo = filtro.dep === d, atenuado = filtro.dep && !activo;
+        L.circleMarker(CENTROS[d], {
+          // El área del círculo es proporcional a la cantidad
+          radius: Math.max(6, 34 * Math.sqrt(conteo[d] / max)),
+          color: activo ? '#B34700' : '#0F3D13', weight: activo ? 3 : 1.5,
+          fillColor: activo ? NARANJA : VERDE, fillOpacity: atenuado ? 0.2 : 0.65, opacity: atenuado ? 0.4 : 1
+        }).bindTooltip('<b>' + escapar(d) + '</b><br>' + num(conteo[d]) + ' capacitados')
+          .on('click', function () { alternar('dep', d); })
+          .addTo(capaCirculos);
+      });
+    }
+
+    // ======================= GRÁFICOS =======================
+    function crearGraficos() {
+      Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
+      Chart.defaults.color = PIZARRA;
+      Chart.defaults.maintainAspectRatio = false;
+
+      // Escribe el valor al final de cada barra
+      var valores = {
+        id: 'valores',
+        afterDatasetsDraw: function (c) {
+          var h = c.options.indexAxis === 'y', x = c.ctx;
+          x.save(); x.font = '600 11px system-ui, Arial'; x.fillStyle = '#334155';
+          x.textAlign = h ? 'left' : 'center'; x.textBaseline = h ? 'middle' : 'bottom';
+          c.getDatasetMeta(0).data.forEach(function (b, i) {
+            var v = c.data.datasets[0].data[i];
+            if (v) x.fillText(num(v), b.x + (h ? 5 : 0), b.y - (h ? 0 : 3));
+          });
+          x.restore();
+        }
+      };
+
+      function barras(id, horizontal, alClic) {
+        var ejeValor = { beginAtZero: true, grace: '12%', ticks: { precision: 0, maxTicksLimit: 5 }, grid: { color: '#E2E8F0' }, border: { display: false } };
+        var ejeCat = {
+          grid: { display: false },
+          ticks: {
+            autoSkip: false,
+            font: { size: horizontal ? 10 : 11 },
+            callback: function (v) {
+              var t = this.getLabelForValue(v);
+              return horizontal && t.length > 28 ? t.slice(0, 27) + '…' : t;
+            }
+          }
+        };
+        return new Chart($(id), {
+          type: 'bar',
+          data: { labels: [], datasets: [{ label: 'Capacitados', data: [], backgroundColor: VERDE, borderRadius: 4, maxBarThickness: 44 }] },
+          options: {
+            indexAxis: horizontal ? 'y' : 'x',
+            plugins: { legend: { display: false } },
+            scales: horizontal ? { x: ejeValor, y: ejeCat } : { x: ejeCat, y: ejeValor },
+            onClick: alClic, onHover: alClic ? manito : undefined
+          },
+          plugins: [valores]
+        });
+      }
+      function manito(e, el) { e.native.target.style.cursor = el.length ? 'pointer' : 'default'; }
+
+      graficos.sexo = new Chart($('gSexo'), {
+        type: 'doughnut',
+        data: { labels: ['Varón', 'Mujer', SIN_REGISTRO], datasets: [{ data: [], backgroundColor: [VERDE, NARANJA, GRIS], borderColor: '#fff', borderWidth: 2 }] },
+        options: {
+          cutout: '58%', onHover: manito,
+          onClick: function (e, el) { if (el.length) alternar('sexo', this.data.labels[el[0].index]); },
+          plugins: {
+            legend: { position: 'bottom', labels: { boxWidth: 12 } },
+            tooltip: { callbacks: { label: function (c) {
+              var t = c.dataset.data.reduce(function (a, b) { return a + b; }, 0);
+              return ' ' + c.label + ': ' + num(c.raw) + ' ' + pct(c.raw, t);
+            } } }
+          }
+        }
+      });
+      graficos.edad = barras('gEdad', false);
+      graficos.inst = barras('gInst', true);
+      graficos.anio = barras('gAnio', false, function (e, el) {
+        if (el.length) alternar('anio', this.data.labels[el[0].index]);
+      });
+    }
+
+    function ponerDatos(g, etiquetas, valores, colores) {
+      g.data.labels = etiquetas;
+      g.data.datasets[0].data = valores;
+      if (colores) g.data.datasets[0].backgroundColor = colores;
+      g.update();
+    }
+
+    function rangoEdad(r) {
+      if (r.edad === null) return SIN_REGISTRO;
+      if (r.edad < 18) return 'Menor de 18';
+      return r.edad <= 29 ? '18-29' : r.edad <= 45 ? '30-45' : r.edad <= 59 ? '46-59' : '60+';
+    }
+
+    function pintarGraficos() {
+      var sexo = contar(filtrados, function (r) { return r.sexo; });
+      ponerDatos(graficos.sexo, ['Varón', 'Mujer', SIN_REGISTRO],
+        [sexo['Varón'] || 0, sexo['Mujer'] || 0, sexo[SIN_REGISTRO] || 0]);
+
+      var edad = contar(filtrados, rangoEdad);
+      var rangos = ['18-29', '30-45', '46-59', '60+', SIN_REGISTRO];
+      if (edad['Menor de 18']) rangos.unshift('Menor de 18'); // solo si existen casos
+      ponerDatos(graficos.edad, rangos, rangos.map(function (k) { return edad[k] || 0; }),
+        rangos.map(function (k) { return k === SIN_REGISTRO ? GRIS : VERDE; }));
+
+      var inst = contar(filtrados, function (r) { return r.inst; });
+      var top = Object.keys(inst).sort(function (a, b) { return inst[b] - inst[a] || a.localeCompare(b, 'es'); }).slice(0, 10);
+      ponerDatos(graficos.inst, top, top.map(function (k) { return inst[k]; }));
+      var sinInst = filtrados.filter(function (r) { return !r.inst; }).length;
+      $('instNota').textContent = num(Object.keys(inst).length) + ' instituciones en total' +
+        (sinInst ? '; ' + num(sinInst) + ' registros sin institución' : '');
+
+      var anio = contar(filtrados, anioDe), anios = Object.keys(anio).sort();
+      ponerDatos(graficos.anio, anios, anios.map(function (k) { return anio[k]; }),
+        anios.map(function (k) { return k === SIN_FECHA ? GRIS : NARANJA; }));
+    }
+
+    // ======================= EVENTOS =======================
+    [['fDep', 'dep'], ['fProv', 'prov'], ['fDist', 'dist'], ['fAnio', 'anio'], ['fSexo', 'sexo']].forEach(function (p) {
+      $(p[0]).addEventListener('change', function () { cambiar(p[1], this.value); });
+    });
+    $('btnLimpiar').addEventListener('click', function () {
+      filtro = { dep: '', prov: '', dist: '', anio: '', sexo: '' };
+      actualizar();
+    });
+    cargar();
+  </script>
+</body>
+</html>
